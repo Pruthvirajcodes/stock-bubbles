@@ -1,71 +1,33 @@
-# NIFTY 50 Bubble Map
+# NIFTY 50 stock bubbles
 
-Interactive market map for the NIFTY 50. Stocks are shown as animated bubbles that scale by movement and color by intraday performance, with hover details, market breadth, top gainer/loser chips, and live-status feedback.
+Drag a stock through the field or flick it across the screen. Tap it to see the price chart. Press `/` to find a company by name or symbol. Pause stops the drift and still lets you move the bubbles.
 
-![NIFTY 50 Bubble Map UI](public/image.png)
+![NIFTY 50 on the day view](docs/desktop.png)
 
-## Features
+## Run locally
 
-- Full-screen canvas visualization for NIFTY 50 stocks
-- Live WebSocket updates through a Cloudflare Durable Object
-- Demo-mode fallback when live market data is unavailable
-- Bubble size, color, and motion driven by stock performance
-- Hover lens for price, day range, volume, and symbol details
-- Responsive dark interface for desktop and mobile
-
-## Tech Stack
-
-- [Astro](https://astro.build/)
-- Cloudflare Workers
-- Cloudflare Durable Objects
-- TypeScript
-- Bun
-
-## Getting Started
-
-Install dependencies:
+Use Bun and Node 22.12 or newer.
 
 ```sh
-bun install
+bun install --frozen-lockfile
+bun run dev
 ```
 
-Start the local development server:
+Run `bun run check` for TypeScript and the tests. To exercise the Cloudflare Worker and WebSocket locally, run the following and open `/stocks/` on the URL Wrangler prints.
 
 ```sh
-bun dev
+bun run build
+bunx wrangler dev --config dist/server/wrangler.json
 ```
 
-Build for production:
+## How to read the map
 
-```sh
-bun build
-```
+Green stocks gained and red stocks fell. Bubble area tracks the absolute percentage move. A minimum size keeps small moves tappable. The index figure in the header comes from NIFTY 50 itself. The counts at the bottom give each stock one vote.
 
-Preview the production build locally:
+Day starts at the previous session's close. Week covers five trading sessions. Month starts at the last close on or before the same date a month ago. Year uses the starting reference price from the one-year history. The charts use five-minute prices for Day and daily closes for longer periods.
 
-```sh
-bun preview
-```
+## Data
 
-## Deployment
+The Worker requests Yahoo Finance quotes every five minutes while someone is connected. Prices may be delayed. One Cloudflare Durable Object shares the last complete result with every viewer. The page shows the quote time in IST. If an update fails, it marks the last snapshot as saved.
 
-The project is configured for Cloudflare Workers in `wrangler.jsonc`. To build and deploy:
-
-```sh
-bun run deploy
-```
-
-Generate Cloudflare environment types after changing bindings:
-
-```sh
-bun run generate-types
-```
-
-## Project Layout
-
-```text
-src/pages/index.astro   Main canvas UI and client-side interaction
-src/worker.ts           Cloudflare Worker, routing, and stock WebSocket room
-public/image.png        UI screenshot used in this README
-wrangler.jsonc          Cloudflare Worker and Durable Object configuration
-```
+Run `bun run snapshot` to refresh the bundled fallback before building. Update the constituent list in `src/companies.ts` and the matching TradingView logo files in `public/logos/` when the index changes.

@@ -1,9 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Market bubbles">
-	<rect width="128" height="128" rx="28" fill="#07100d" />
-	<circle cx="55" cy="67" r="39" fill="#19b96f" />
-	<circle cx="85" cy="38" r="18" fill="#66df8f" />
-	<circle cx="92" cy="88" r="17" fill="#ef4f5c" />
-	<circle cx="42" cy="48" r="13" fill="#ffffff" opacity="0.24" />
-	<circle cx="80" cy="30" r="6" fill="#ffffff" opacity="0.32" />
-	<circle cx="86" cy="80" r="5" fill="#ffffff" opacity="0.24" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+<circle fill="#57e9aa" cx="12" cy="23" r="10.5"/>
+<circle fill="#96ffd1" cx="24" cy="8" r="7"/>
+<circle fill="#ff7881" cx="30" cy="24" r="4.5"/>
 </svg>
