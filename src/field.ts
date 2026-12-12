@@ -28,18 +28,20 @@ export function radii(moves: number[], width: number, height: number) {
 	return weights.map(w => size(w, low));
 }
 
-// A damped spring couples the centre to the point under the finger. Limit
-// extension so even a fast sweep keeps the grabbed bubble under the pointer.
-function pull(b: Ball, x: number, y: number, dt: number) {
-	const frequency = 85;
-	b.vx += ((x - b.x) * frequency - 1.6 * b.vx) * frequency * dt;
-	b.vy += ((y - b.y) * frequency - 1.6 * b.vy) * frequency * dt;
-	const lagX = x - b.x - b.vx * dt, lagY = y - b.y - b.vy * dt;
-	const length = Math.hypot(lagX, lagY);
-	const limit = Math.min(32, b.r * .6);
-	const factor = length > limit ? limit / length : 1;
-	b.x = x - lagX * factor;
-	b.y = y - lagY * factor;
+// The hand pulls through a damped spring. Let a heavy or blocked bubble
+// trail the pointer instead of forcing it through the intervening space.
+function pull(b: Ball, x: number, y: number, dt: number, size: number, handSpeed: number) {
+	const frequency = 28 / size;
+	b.vx += ((x - b.x) * frequency - 1.88 * b.vx) * frequency * dt;
+	b.vy += ((y - b.y) * frequency - 1.88 * b.vy) * frequency * dt;
+	const limit = Math.max(Math.min(handSpeed * 1.08, 1250), 530 / Math.sqrt(size));
+	const speed = Math.hypot(b.vx, b.vy);
+	if (speed > limit) {
+		b.vx *= limit / speed;
+		b.vy *= limit / speed;
+	}
+	b.x += b.vx * dt;
+	b.y += b.vy * dt;
 }
 
 // u and v describe the same oval at 0° and 45°. Combining them lets two
@@ -76,12 +78,20 @@ export class Field {
 	height = 0;
 	held?: Ball;
 	private gap = 0;
+	private unit = 1;
 	private time = 0;
 	private lastTarget?: Point & { ball: Ball };
+
+	// Relative to the available area per stock, so the same stock feels
+	// equally heavy on a phone and a desktop.
+	size(b: Ball) {
+		return clamp(b.r / this.unit, .42, 1.4);
+	}
 
 	resize(width: number, height: number, moves: number[]) {
 		const sizes = radii(moves, width, height);
 		const oldWidth = this.width, oldHeight = this.height;
+		this.unit = Math.sqrt(width * height / (Math.PI * moves.length));
 		this.width = width;
 		this.height = height;
 		this.gap = clamp(Math.min(width, height) * .008, 2, 8);
@@ -122,6 +132,10 @@ export class Field {
 	}
 
 	settle() {
+		if (this.held && this.lastTarget?.ball === this.held) {
+			this.held.x = this.lastTarget.x;
+			this.held.y = this.lastTarget.y;
+		}
 		for (const b of this.balls) { b.r = b.target; b.growth = 0; }
 		for (let i = 0; i < 160; i++) if (this.resolve() < .1) break;
 	}
@@ -132,7 +146,8 @@ export class Field {
 
 	private drift(b: Ball, i: number, dt: number) {
 		const speed = Math.hypot(b.vx, b.vy);
-		const cruise = this.driftEnabled ? clamp(this.width * .035, 19, 37) * (1 + .23 * Math.sin(i * 17)) : 0;
+		const size = this.size(b);
+		const cruise = this.driftEnabled ? clamp(this.width * .015, 8, 16) / (.22 + size) : 0;
 		const angle = speed < .001 ? i * 2.4 : Math.atan2(b.vy, b.vx);
 		// Curl of two travelling waves. Nearby bubbles turn together,
 		// and a moving bubble keeps its inertia through the current.
@@ -142,8 +157,8 @@ export class Field {
 		const flowX = .7 * Math.cos(a) + Math.cos(c);
 		const flowY = -Math.cos(a) + .6 * Math.cos(c);
 		const turn = (Math.cos(angle)*flowY - Math.sin(angle)*flowX) *
-			dt * .85 * Math.min(1, cruise / (speed || 1));
-		const damping = this.driftEnabled ? (speed > cruise ? 1.52 : 2.4) : 6;
+			dt * .55 / Math.sqrt(size) * Math.min(1, cruise / (speed || 1));
+		const damping = this.driftEnabled ? (speed > cruise ? 1.6 + size : 1.5) : 6;
 		const next = cruise + (speed - cruise) * Math.exp(-dt * damping);
 		b.vx = Math.cos(angle + turn) * next;
 		b.vy = Math.sin(angle + turn) * next;
@@ -183,6 +198,7 @@ export class Field {
 		// Short steps keep the smallest bubbles from passing through one another.
 		const steps = Math.min(100, Math.max(1, Math.ceil(Math.hypot(dx, dy) / 12), Math.ceil(dt * 180)));
 		const delta = dt / steps;
+		const handSpeed = dt ? Math.hypot(dx, dy) / dt : 0;
 
 		for (let n = 1; n <= steps; n++) {
 			this.time += delta;
@@ -193,8 +209,7 @@ export class Field {
 				b.r += b.growth * delta;
 				if (b === held && pointer) {
 					const x = startX + dx * n / steps, y = startY + dy * n / steps;
-					if (moving && delta) pull(b, x, y, delta);
-					else { b.x = x; b.y = y; }
+					if (delta) pull(b, x, y, delta, this.size(b), handSpeed);
 				} else if (moving) {
 					if (held) this.wake(b, held, delta);
 					this.drift(b, i, delta);
@@ -202,7 +217,7 @@ export class Field {
 				this.bound(b);
 				if (moving) wobble(b, delta, b === held);
 			}
-			for (let pass = 0; pass < 5; pass++) if (this.resolve() < .1) break;
+			for (let pass = 0; pass < 5; pass++) if (this.resolve(pass === 0 ? delta : 0) < .1) break;
 		}
 	}
 
@@ -213,50 +228,64 @@ export class Field {
 		this.settle();
 	}
 
-	private outside(b: Ball) {
-		return b.x < b.r || b.y < b.r || b.x > this.width - b.r || b.y > this.height - b.r;
-	}
-
 	private bound(b: Ball) {
 		const x = clamp(b.x, b.r, this.width - b.r);
 		const y = clamp(b.y, b.r, this.height - b.r);
 		if ((b.x - x) * b.vx > 0) {
 			dent(b, Math.sign(b.vx), 0, Math.abs(b.vx));
-			b.vx *= -.82;
+			b.vx *= -.7;
 		}
 		if ((b.y - y) * b.vy > 0) {
 			dent(b, 0, Math.sign(b.vy), Math.abs(b.vy));
-			b.vy *= -.82;
+			b.vy *= -.7;
 		}
 		b.x = x;
 		b.y = y;
 	}
 
 	// A radial push into a corner can pin a neighbour behind the cursor.
-	// Slide it to the closest intersection of the contact circle and a wall.
-	private slide(ball: Ball, fixed: Ball, distance: number) {
+	// The wall absorbs the normal impulse while the neighbour rolls free.
+	private slide(ball: Ball, held: Ball, distance: number, dt: number) {
+		const goal = this.lastTarget?.ball === held ? this.lastTarget : held;
 		const edge = ball.r, right = this.width - edge, bottom = this.height - edge;
-		let best = Infinity, x = ball.x, y = ball.y;
-		const candidate = (cx: number, cy: number) => {
-			if (cx < edge || cx > right || cy < edge || cy > bottom) return;
-			const cost = (ball.x - cx) ** 2 + (ball.y - cy) ** 2;
-			if (cost < best) { best = cost; x = cx; y = cy; }
-		};
-		for (const cx of [edge, right]) {
-			const dy = Math.sqrt(distance ** 2 - (cx - fixed.x) ** 2);
-			candidate(cx, fixed.y + dy);
-			candidate(cx, fixed.y - dy);
-		}
-		for (const cy of [edge, bottom]) {
-			const dx = Math.sqrt(distance ** 2 - (cy - fixed.y) ** 2);
-			candidate(fixed.x + dx, cy);
-			candidate(fixed.x - dx, cy);
-		}
-		ball.x = x;
-		ball.y = y;
+		// Roll along the wall that blocks the contact normal. Moving away
+		// from the hand's destination keeps the choice stable as the two
+		// centres pass one another, even in a perfectly symmetric corner.
+		const vertical = Math.min(ball.x - edge, right - ball.x) <= Math.min(ball.y - edge, bottom - ball.y);
+		const wall = vertical ? (ball.x < this.width / 2 ? edge : right) : (ball.y < this.height / 2 ? edge : bottom);
+		const offset = (vertical ? held.x : held.y) - wall;
+		const side = vertical ? ball.y : ball.x;
+		const centre = vertical ? held.y : held.x;
+		const far = vertical ? bottom : right;
+		const reach = Math.sqrt(Math.max(0, distance ** 2 - offset ** 2));
+		const goalSide = vertical ? goal.y : goal.x;
+		const forward = goalSide - distance < edge || (goalSide + distance <= far && side > goalSide);
+		const dest = centre + (forward ? 1 : -1) * (reach + this.gap);
+		const x = vertical ? wall : clamp(dest, edge, far);
+		const y = vertical ? clamp(dest, edge, far) : wall;
+		// The intersection can be on the far side of the held bubble.
+		// Roll toward it over time and let the hand spring yield the rest.
+		const length = Math.max(.001, Math.hypot(x - ball.x, y - ball.y));
+		const pressure = Math.min(1, Math.hypot(held.x - goal.x, held.y - goal.y) / (.4 * this.unit));
+		// A light touch only starts a slow roll. Sustained pressure clears the corner.
+		const slideSpeed = clamp(2.6 * this.unit, 95, 195) * (.3 + .7 * pressure) / Math.sqrt(this.size(ball));
+		const step = Math.min(1, dt * slideSpeed / length);
+		ball.x += (x - ball.x) * step;
+		ball.y += (y - ball.y) * step;
+		const dx = held.x - ball.x, dy = held.y - ball.y;
+		const d = Math.hypot(dx, dy) || 1;
+		const nx = dx / d, ny = dy / d;
+		held.x += nx * Math.max(0, distance - d);
+		held.y += ny * Math.max(0, distance - d);
+		const speed = Math.min(0, held.vx * nx + held.vy * ny);
+		held.vx -= nx * speed;
+		held.vy -= ny * speed;
+		ball.vx = ball.vy = 0;
 	}
 
-	private resolve() {
+	// Only the first solver pass spends time on sliding. Static layout
+	// requests the final position immediately, with the held centre pinned.
+	private resolve(dt = Infinity) {
 		let worst = 0;
 		for (let i = 0; i < this.balls.length; i++) {
 			const a = this.balls[i];
@@ -273,15 +302,29 @@ export class Field {
 				worst = Math.max(worst, overlap);
 				// Mass follows area. A held bubble is driven by the hand, with
 				// a speed limit on its push so a skipped frame can't launch the field.
-				const driven = a === this.held || b === this.held;
-				const share = a === this.held ? 0 : b === this.held ? 1 : b.r ** 2 / (a.r ** 2 + b.r ** 2);
+				const held = this.held;
+				const driven = a === held || b === held;
+				const massA = a.r ** 2 * (a === held ? 5 : 1);
+				const massB = b.r ** 2 * (b === held ? 5 : 1);
+				const share = dt === Infinity && driven ? Number(b === held) : massB / (massA + massB);
 				let va = a.vx * nx + a.vy * ny, vb = b.vx * nx + b.vy * ny;
 				const cap = Math.min(700, this.width * 1.1);
-				if (a === this.held) va = clamp(va, -cap, cap);
-				if (b === this.held) vb = clamp(vb, -cap, cap);
+				if (a === held) va = clamp(va, -cap, cap);
+				if (b === held) vb = clamp(vb, -cap, cap);
 				const expansion = Math.min(150, Math.max(0, a.growth + b.growth));
 				const impact = Math.max(0, va - vb + expansion * .65);
-				const impulse = impact * (driven ? 1.06 : 1.68);
+				const impulse = impact * (driven ? 1.02 : 1.46);
+				if (held && driven) {
+					const free = held === a ? b : a;
+					const scale = min / (distance || 1);
+					const x = held.x + (free.x - held.x) * scale;
+					const y = held.y + (free.y - held.y) * scale;
+					if (x < free.r || x > this.width - free.r || y < free.r || y > this.height - free.r) {
+						this.slide(free, held, min, dt);
+						this.bound(held);
+						continue;
+					}
+				}
 				dent(a, nx, ny, impact * (driven ? 1 : .5 + share));
 				dent(b, -nx, -ny, impact * (driven ? 1 : 1.5 - share));
 				a.x -= nx * overlap * share;
@@ -292,8 +335,6 @@ export class Field {
 				a.vy -= ny * impulse * share;
 				b.vx += nx * impulse * (1 - share);
 				b.vy += ny * impulse * (1 - share);
-				if (this.held === a && this.outside(b)) this.slide(b, a, min);
-				if (this.held === b && this.outside(a)) this.slide(a, b, min);
 				this.bound(a);
 				this.bound(b);
 			}

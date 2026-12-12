@@ -104,3 +104,56 @@ test('growth during a period change pushes the neighbour away', () => {
 	expect(b.vx).toBeGreaterThan(10);
 	expect(a.vx).toBeLessThan(0);
 });
+
+function pair(r: number, s: number) {
+	const field = new Field();
+	field.resize(1200, 770, Array(50).fill(1));
+	field.balls.length = 2;
+	const [a, b] = field.balls;
+	Object.assign(a, { r, target: r, x: 230, y: 230 });
+	Object.assign(b, { r: s, target: s, x: s, y: s });
+	return field;
+}
+
+test('a slow squeeze rolls the neighbour out of the corner without jumping either centre', () => {
+	for (const [heldRadius, freeRadius] of [[95, 26], [26, 95]]) {
+		const field = pair(heldRadius, freeRadius);
+		field.driftEnabled = false;
+		const [held, neighbour] = field.balls;
+		field.held = held;
+		let largestStep = 0, clearance = Infinity;
+		for (let i = 1; i <= 180; i++) {
+			const target = Math.max(heldRadius, 230 - i * 1.65);
+			const before = field.balls.map(b => ({ x: b.x, y: b.y }));
+			field.step(1 / 60, { x: target, y: target });
+			field.balls.forEach((b, j) => {
+				largestStep = Math.max(largestStep, Math.hypot(b.x - before[j].x, b.y - before[j].y));
+			});
+			clearance = Math.min(clearance, Math.hypot(held.x - neighbour.x, held.y - neighbour.y) - heldRadius - freeRadius);
+		}
+		expect(largestStep).toBeLessThan(12);
+		expect(clearance).toBeGreaterThanOrEqual(0);
+		expect(Math.hypot(held.x - heldRadius, held.y - heldRadius)).toBeLessThan(1);
+	}
+});
+
+test('larger bubbles cruise slower, trail the same drag and shed more speed after a flick', () => {
+	const measure = (radius: number) => {
+		const field = pair(radius, 26);
+		const b = field.balls[0];
+		for (let i = 0; i < 120; i++) field.step(1 / 60);
+		const cruise = Math.hypot(b.vx, b.vy);
+		Object.assign(b, { x: 230, y: 230, vx: 0, vy: 0 });
+		field.held = b;
+		for (let i = 1; i <= 20; i++) field.step(1 / 60, { x: 230 + i * 5, y: 230 });
+		const lag = 330 - b.x;
+		field.held = undefined;
+		b.vx = 300;
+		for (let i = 0; i < 30; i++) field.step(1 / 60);
+		return { cruise, lag, speed: Math.hypot(b.vx, b.vy) };
+	};
+	const big = measure(95), small = measure(26);
+	expect(big.cruise).toBeLessThan(.65 * small.cruise);
+	expect(big.lag).toBeGreaterThan(small.lag * 2);
+	expect(big.speed).toBeLessThan(small.speed * .8);
+});

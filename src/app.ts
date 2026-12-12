@@ -206,17 +206,24 @@ function release(e: PointerEvent) {
 		field.step(Math.min(.024, (pointer.time - last) / 1000), pointer, !paused);
 		last = pointer.time;
 	}
-	field.held.vx = field.held.vy = 0;
+	const held = field.held;
 	// Reduced motion suppresses automatic drift. A deliberate flick can
 	// still coast briefly, without stretching the rim or starting the field.
 	settling = paused && reduced.matches && moved && e.type === 'pointerup';
 	if ((!paused || settling) && moved && e.type === 'pointerup') {
-		const cap = settling ? 460 : Math.min(1300, field.width * 2);
-		const unit = Math.sqrt(field.width * field.height / (Math.PI * buttons.length));
-		const throwScale = Math.min(1.18, .82 * Math.sqrt(unit / field.held.r));
-		const scale = Math.min(throwScale, cap / Math.hypot(pointer.vx, pointer.vy)) * Math.exp((pointer.time - e.timeStamp) / 75);
-		field.held.vx = pointer.vx * scale;
-		field.held.vy = pointer.vy * scale;
+		const size = field.size(held);
+		const cap = settling ? 400 : Math.min(830, field.width * 1.6) / Math.sqrt(size);
+		// A blocked hand can be moving much faster than the glass. Blend
+		// in its recent samples only to the extent the bubble kept up.
+		const handSpeed = Math.hypot(pointer.vx, pointer.vy);
+		const speed = Math.hypot(held.vx, held.vy);
+		const scale = Math.min(.76 / Math.sqrt(size), cap / (handSpeed || 1))
+			* Math.exp((pointer.time - e.timeStamp) / 75);
+		const follow = Math.min(1, (speed + 60) / (handSpeed || 1));
+		held.vx = pointer.vx * scale * follow;
+		held.vy = pointer.vy * scale * follow;
+	} else {
+		held.vx = held.vy = 0;
 	}
 	field.held = pointer = undefined;
 	readout();
