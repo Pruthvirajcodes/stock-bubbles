@@ -1,8 +1,9 @@
 export type Ball = {
 	x: number; y: number;
 	vx: number; vy: number;
-	r: number; target: number;
+	r: number; target: number; growth: number;
 	u: number; v: number; du: number; dv: number;
+	nx: number; ny: number; hit: number;
 };
 type Point = { x: number; y: number };
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x));
@@ -45,12 +46,18 @@ function pull(b: Ball, x: number, y: number, dt: number) {
 // impacts ring through the rim independently without rotating the label.
 function dent(b: Ball, nx: number, ny: number, speed: number) {
 	if (speed < 55) return;
+	if (speed / 450 > b.hit) {
+		b.hit = Math.min(1, speed / 450);
+		b.nx = nx;
+		b.ny = ny;
+	}
 	const kick = Math.min(3.4, (speed - 45) * .007);
 	b.du -= kick * (nx * nx - ny * ny);
 	b.dv -= kick * (2 * nx * ny);
 }
 
 function wobble(b: Ball, dt: number, held: boolean) {
+	b.hit *= Math.exp(-dt * 10);
 	const frequency = clamp(32 - b.r * .1, 20, 30);
 	const stretch = held ? .09 / (350 ** 2 + b.vx ** 2 + b.vy ** 2) : 0;
 	const u = stretch * (b.vx ** 2 - b.vy ** 2);
@@ -100,7 +107,7 @@ export class Field {
 		for (const i of sizes.map((_, i) => i).sort((a, b) => sizes[b] - sizes[a])) {
 			const r = sizes[i];
 			let best = -Infinity;
-			const b = { x: 0, y: 0, vx: 0, vy: 0, r, target: r, u: 0, v: 0, du: 0, dv: 0 };
+			const b = { x: 0, y: 0, vx: 0, vy: 0, r, target: r, growth: 0, u: 0, v: 0, du: 0, dv: 0, nx: 0, ny: 0, hit: 0 };
 			for (let k = 0; k < 120; k++) {
 				const x = r + random() * (this.width - 2 * r);
 				const y = r + random() * (this.height - 2 * r);
@@ -115,7 +122,7 @@ export class Field {
 	}
 
 	settle() {
-		for (const b of this.balls) b.r = b.target;
+		for (const b of this.balls) { b.r = b.target; b.growth = 0; }
 		for (let i = 0; i < 160; i++) if (this.resolve() < .1) break;
 	}
 
@@ -127,13 +134,36 @@ export class Field {
 		const speed = Math.hypot(b.vx, b.vy);
 		const cruise = this.driftEnabled ? clamp(this.width * .035, 19, 37) * (1 + .23 * Math.sin(i * 17)) : 0;
 		const angle = speed < .001 ? i * 2.4 : Math.atan2(b.vy, b.vx);
-		const turn = .63 * Math.sin(i * 13 + this.time * .82) * dt * Math.min(1, cruise / (speed || 1));
+		// Curl of two travelling waves. Nearby bubbles turn together,
+		// and a moving bubble keeps its inertia through the current.
+		const k = 5 / Math.min(this.width, this.height);
+		const a = (b.x + .7 * b.y) * k + this.time * .56;
+		const c = (b.y - .6 * b.x) * k - this.time * .43;
+		const flowX = .7 * Math.cos(a) + Math.cos(c);
+		const flowY = -Math.cos(a) + .6 * Math.cos(c);
+		const turn = (Math.cos(angle)*flowY - Math.sin(angle)*flowX) *
+			dt * .85 * Math.min(1, cruise / (speed || 1));
 		const damping = this.driftEnabled ? (speed > cruise ? 1.52 : 2.4) : 6;
 		const next = cruise + (speed - cruise) * Math.exp(-dt * damping);
 		b.vx = Math.cos(angle + turn) * next;
 		b.vy = Math.sin(angle + turn) * next;
 		b.x += b.vx * dt;
 		b.y += b.vy * dt;
+	}
+
+	// A moving disc displaces fluid ahead and draws it back along the sides.
+	// Taper the dipole to zero outside the immediate neighbourhood.
+	private wake(b: Ball, held: Ball, dt: number) {
+		const x = b.x - held.x, y = b.y - held.y;
+		const d2 = x*x + y*y;
+		const reach = 3 * held.r + b.r;
+		if (d2 >= reach * reach || d2 < 1) return;
+		const dot = (x * held.vx + y * held.vy) / d2;
+		const fade = (reach - Math.sqrt(d2)) / (2 * held.r);
+		const strength = dt * Math.min(1, 800 / (Math.hypot(held.vx, held.vy) || 1))
+			* Math.min(1, 8 * held.r ** 2 / d2) * Math.min(1, fade ** 2);
+		b.vx += (2 * x * dot - held.vx) * strength;
+		b.vy += (2 * y * dot - held.vy) * strength;
 	}
 
 	step(dt: number, pointer?: Point, moving = true) {
@@ -153,16 +183,20 @@ export class Field {
 		// Short steps keep the smallest bubbles from passing through one another.
 		const steps = Math.min(100, Math.max(1, Math.ceil(Math.hypot(dx, dy) / 12), Math.ceil(dt * 180)));
 		const delta = dt / steps;
-		const resize = 1 - Math.exp(-delta * 11);
+
 		for (let n = 1; n <= steps; n++) {
 			this.time += delta;
 			for (const [i, b] of this.balls.entries()) {
-				b.r += (b.target - b.r) * resize;
+				// Spring the radius as well as the rim. Expansion transfers
+				// momentum through the contact normal below.
+				b.growth += ((b.target - b.r) * 225 - 23 * b.growth) * delta;
+				b.r += b.growth * delta;
 				if (b === held && pointer) {
 					const x = startX + dx * n / steps, y = startY + dy * n / steps;
 					if (moving && delta) pull(b, x, y, delta);
 					else { b.x = x; b.y = y; }
 				} else if (moving) {
+					if (held) this.wake(b, held, delta);
 					this.drift(b, i, delta);
 				}
 				this.bound(b);
@@ -174,7 +208,7 @@ export class Field {
 
 	freeze() {
 		for (const b of this.balls) {
-			b.vx = b.vy = b.u = b.v = b.du = b.dv = 0;
+			b.vx = b.vy = b.u = b.v = b.du = b.dv = b.hit = 0;
 		}
 		this.settle();
 	}
@@ -187,11 +221,11 @@ export class Field {
 		const x = clamp(b.x, b.r, this.width - b.r);
 		const y = clamp(b.y, b.r, this.height - b.r);
 		if ((b.x - x) * b.vx > 0) {
-			dent(b, 1, 0, Math.abs(b.vx));
+			dent(b, Math.sign(b.vx), 0, Math.abs(b.vx));
 			b.vx *= -.82;
 		}
 		if ((b.y - y) * b.vy > 0) {
-			dent(b, 0, 1, Math.abs(b.vy));
+			dent(b, 0, Math.sign(b.vy), Math.abs(b.vy));
 			b.vy *= -.82;
 		}
 		b.x = x;
@@ -245,10 +279,11 @@ export class Field {
 				const cap = Math.min(700, this.width * 1.1);
 				if (a === this.held) va = clamp(va, -cap, cap);
 				if (b === this.held) vb = clamp(vb, -cap, cap);
-				const impact = Math.max(0, va - vb);
+				const expansion = Math.min(150, Math.max(0, a.growth + b.growth));
+				const impact = Math.max(0, va - vb + expansion * .65);
 				const impulse = impact * (driven ? 1.06 : 1.68);
 				dent(a, nx, ny, impact * (driven ? 1 : .5 + share));
-				dent(b, nx, ny, impact * (driven ? 1 : 1.5 - share));
+				dent(b, -nx, -ny, impact * (driven ? 1 : 1.5 - share));
 				a.x -= nx * overlap * share;
 				a.y -= ny * overlap * share;
 				b.x += nx * overlap * (1 - share);

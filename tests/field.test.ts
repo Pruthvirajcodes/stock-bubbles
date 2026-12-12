@@ -78,3 +78,29 @@ test('with drift off, a flick coasts to rest and does not restart the field', ()
 	expect(b.x).toBeGreaterThan(340);
 	expect(b.vx).toBeLessThan(2);
 });
+
+test('a fast near miss moves a neighbour without requiring an overlap', () => {
+	const field = new Field();
+	field.resize(800, 400, [1, 1]);
+	field.driftEnabled = false;
+	const [a, b] = field.balls;
+	Object.assign(a, { x: 110, y: 200 });
+	Object.assign(b, { x: 380, y: 200 });
+	field.held = a;
+	for (let i = 1; i <= 6; i++) field.step(1 / 60, { x: 110 + i * 10, y: 200 });
+	expect(b.x - a.x).toBeGreaterThan(a.r + b.r + 20);
+	expect(b.vx).toBeGreaterThan(10);
+});
+
+test('growth during a period change pushes the neighbour away', () => {
+	const field = new Field();
+	field.resize(1000, 500, Array(50).fill(1));
+	field.balls = field.balls.slice(0, 2);
+	field.driftEnabled = false;
+	const [a, b] = field.balls;
+	Object.assign(a, { x: 300, y: 200, target: a.r * 1.6 });
+	Object.assign(b, { x: 300 + a.r + b.r + 6, y: 200 });
+	for (let i = 0; i < 8; i++) field.step(1 / 60);
+	expect(b.vx).toBeGreaterThan(10);
+	expect(a.vx).toBeLessThan(0);
+});

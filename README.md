@@ -20,6 +20,12 @@ bun run build
 bunx wrangler dev --config dist/server/wrangler.json
 ```
 
+## Rendering and motion
+
+Astro loads the map as a set of buttons. Three.js draws the background and all 50 glass surfaces on one WebGL2 canvas behind them. The labels stay sharp when a bubble stretches. If WebGL is unavailable, CSS draws the bubbles.
+
+The TypeScript simulation in `src/field.ts` handles drift, drag, collisions and changes in size. GSAP animates the chart and period controls.
+
 ## How to read the map
 
 Green stocks gained and red stocks fell. Bubble area tracks the absolute percentage move. A minimum size keeps small moves tappable. The footer shows the NIFTY 50 level and its return. The counts at the top give each stock one vote.

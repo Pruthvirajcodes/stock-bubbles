@@ -150,3 +150,9 @@ input::-webkit-search-cancel-button { display: none; }
 @media (max-height: 510px) {
 	header, footer { height: 38px; }
 }
+.surface { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+header, footer { position: relative; }
+.shaded .rim { display: none; }
+.shaded .ball img { filter: brightness(.94); }
+.shaded .ball[data-sign="up"] { --tone: #89ffca; }
+.shaded .ball[data-sign="down"] { --tone: #ff99a2; }

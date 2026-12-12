@@ -1,3 +1,5 @@
+import { gsap } from 'gsap';
+import type { createSurface } from './surface';
 import snapshot from './snapshot.json';
 import { change, logo, NAMES, periods, type Market, type Period } from './companies';
 import { Field } from './field';
@@ -8,6 +10,7 @@ const finder = $<HTMLDialogElement>('#finder');
 const details = $<HTMLDialogElement>('#details');
 const input = $<HTMLInputElement>('input');
 const field = new Field();
+let surface: ReturnType<typeof createSurface>;
 const money = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat('en-IN', {
 	timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
@@ -76,6 +79,7 @@ function layout() {
 	const w = main.clientWidth, h = main.clientHeight;
 	if (!w || !h) return;
 	field.resize(w, h, moves);
+	surface?.resize();
 	const measure = document.createElement('canvas').getContext('2d')!;
 	measure.font = '720 100px "DM Sans Variable", sans-serif';
 	buttons.forEach((button, i) => {
@@ -121,10 +125,11 @@ function refresh() {
 }
 
 function draw() {
+	surface?.draw(field, moves, !paused);
 	field.balls.forEach((ball, i) => {
 		// Only the rim stretches. Keep logos, text and sparklines sharp.
 		const { u, v } = ball;
-		if (!paused && Math.abs(u) + Math.abs(v) > .001) {
+		if (!surface && !paused && Math.abs(u) + Math.abs(v) > .001) {
 			rims[i].style.transform = 'matrix(' + [1+u, v, v, 1-u, 0, 0].join(',') + ')';
 		} else if (rims[i].style.transform) rims[i].style.transform = '';
 		buttons[i].style.transform = 'translate3d(' + (ball.x - ball.target) + 'px,' + (ball.y - ball.target) + 'px,0) scale(' + ball.r / ball.target + ')';
@@ -174,7 +179,7 @@ function grab(e: PointerEvent, index: number) {
 	wake();
 }
 
-main.addEventListener('pointermove', e => {
+function track(e: PointerEvent) {
 	const p = pointer;
 	if (!p || e.pointerId !== p.id) return;
 	moved ||= Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 5;
@@ -185,6 +190,13 @@ main.addEventListener('pointermove', e => {
 	p.x = e.clientX + p.dx;
 	p.y = e.clientY + p.dy;
 	p.time = e.timeStamp;
+}
+
+main.addEventListener('pointermove', e => {
+	if (!pointer) return;
+	const samples = e.getCoalescedEvents?.();
+	if (samples?.length) samples.forEach(track);
+	else track(e);
 });
 
 function release(e: PointerEvent) {
@@ -200,7 +212,9 @@ function release(e: PointerEvent) {
 	settling = paused && reduced.matches && moved && e.type === 'pointerup';
 	if ((!paused || settling) && moved && e.type === 'pointerup') {
 		const cap = settling ? 460 : Math.min(1300, field.width * 2);
-		const scale = Math.min(.92, cap / Math.hypot(pointer.vx, pointer.vy)) * Math.exp((pointer.time - e.timeStamp) / 75);
+		const unit = Math.sqrt(field.width * field.height / (Math.PI * buttons.length));
+		const throwScale = Math.min(1.18, .82 * Math.sqrt(unit / field.held.r));
+		const scale = Math.min(throwScale, cap / Math.hypot(pointer.vx, pointer.vy)) * Math.exp((pointer.time - e.timeStamp) / 75);
 		field.held.vx = pointer.vx * scale;
 		field.held.vy = pointer.vy * scale;
 	}
@@ -234,7 +248,15 @@ function inspect(i: number) {
 		percent(btn.querySelector('strong')!, change(stock, periods[j]));
 		btn.setAttribute('aria-pressed', String(period === periods[j]));
 	});
-	if (!details.open) details.showModal();
+	if (!details.open) {
+		details.showModal();
+		if (!reduced.matches) gsap.fromTo(details, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .2, ease: 'power2.out' });
+	}
+	if (!reduced.matches) {
+		const path = $('#chart polyline');
+		path.setAttribute('pathLength', '1');
+		gsap.fromTo(path, { strokeDasharray: 1, strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: .45, ease: 'power2.out' });
+	}
 }
 
 function search() {
@@ -279,7 +301,14 @@ for (const dialog of [finder, details]) {
 }
 for (const selector of ['nav button', '#returns button']) {
 	document.querySelectorAll(selector).forEach((btn, i) => {
-		btn.addEventListener('click', () => { period = periods[i]; refresh(); });
+		btn.addEventListener('click', () => {
+			if (period === periods[i]) return;
+			period = periods[i];
+			refresh();
+			if (!reduced.matches) {
+				gsap.fromTo('nav [aria-pressed=true]', { opacity: .55 }, { opacity: 1, duration: .24, overwrite: true });
+			}
+		});
 	});
 }
 
@@ -335,6 +364,23 @@ refresh();
 motion();
 new ResizeObserver(layout).observe(main);
 document.fonts.ready.then(layout);
+
+// Hydrate the optional GPU layer after the accessible map is usable.
+import('./surface').then(({ createSurface }) => {
+	surface = createSurface(main, buttons.length, draw);
+	draw();
+}).catch(error => console.warn('Using CSS stock bubbles', error));
+window.addEventListener('pointermove', event => {
+	if (!surface) return;
+	surface.cursor.set(event.clientX, event.clientY);
+	if (paused) wake();
+});
+function clearLight() {
+	surface?.cursor.set(-2000, -2000);
+	if (paused) wake();
+}
+document.documentElement.addEventListener('pointerleave', clearLight);
+window.addEventListener('pointerup', e => { if (e.pointerType === 'touch') clearLight(); });
 document.addEventListener('visibilitychange', () => {
 	if (document.hidden) socket?.close();
 	else { wake(); connect(); }
