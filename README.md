@@ -1,6 +1,6 @@
 # NIFTY 50 stock bubbles
 
-Drag a stock through the field or flick it across the screen. Tap it to see the price chart. Press `/` to find a company by name or symbol. Pause stops the drift and still lets you move the bubbles.
+Drag a stock through the field or flick it across the screen. Tap it to see the price chart. Press `/` to find a company by name or symbol. Pause stops the drift. If your device uses Reduce Motion, the map starts still. You can flick a bubble or press Play for continuous motion.
 
 ![NIFTY 50 on the day view](docs/desktop.png)
 
@@ -22,7 +22,7 @@ bunx wrangler dev --config dist/server/wrangler.json
 
 ## How to read the map
 
-Green stocks gained and red stocks fell. Bubble area tracks the absolute percentage move. A minimum size keeps small moves tappable. The index figure in the header comes from NIFTY 50 itself. The counts at the bottom give each stock one vote.
+Green stocks gained and red stocks fell. Bubble area tracks the absolute percentage move. A minimum size keeps small moves tappable. The footer shows the NIFTY 50 level and its return. The counts at the top give each stock one vote.
 
 Day starts at the previous session's close. Week covers five trading sessions. Month starts at the last close on or before the same date a month ago. Year uses the starting reference price from the one-year history. The charts use five-minute prices for Day and daily closes for longer periods.
 

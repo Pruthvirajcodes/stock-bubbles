@@ -22,24 +22,25 @@ import { periods } from '../companies';
 		</svg>
 		<header>
 			<div class="brand">
-				<img src="./favicon.svg" alt="" width="34" height="34" />
-				<h1>NIFTY 50</h1>
-				<div class="index"><span id="price"></span><strong id="move"></strong></div>
+				<h1>Nifty 50</h1>
+				<div class="breadth"></div>
 			</div>
 			<nav aria-label="Performance period">
 				{periods.map(period => <button aria-pressed={period === 'Day'}>{period}</button>)}
 			</nav>
-			<div class="tools">
-				<button id="search" aria-label="Search stocks"><svg><use href="#magnify" /></svg><span>Search stocks</span><kbd>/</kbd></button>
-				<button id="motion" aria-label="Pause motion"><svg><use href="#pause" /></svg></button>
-				<button id="screen" aria-label="Enter fullscreen"><svg><use href="#expand" /></svg></button>
-			</div>
 		</header>
 		<main aria-label="Stock bubbles, sized by absolute percentage change"></main>
 		<footer>
-			<div class="date"><span id="status"></span><time></time></div>
+			<div class="summary">
+				<div class="index"><span id="price"></span><strong id="move"></strong></div>
+				<div class="date"><span id="status"></span><time></time></div>
+			</div>
 			<div id="readout" hidden><span></span> <strong></strong></div>
-			<div class="breadth"><span id="up"></span><div class="bar"><i></i></div><span id="down"></span></div>
+			<div class="tools">
+				<button id="search" title="Search stocks (/)" aria-label="Search stocks"><svg><use href="#magnify" /></svg></button>
+				<button id="motion" aria-label="Pause motion"><svg><use href="#pause" /></svg></button>
+				<button id="screen" title="Enter fullscreen" aria-label="Enter fullscreen"><svg><use href="#expand" /></svg></button>
+			</div>
 		</footer>
 		<dialog id="finder" aria-label="Find a stock">
 			<div class="query"><svg><use href="#magnify" /></svg><input type="search" placeholder="Search stocks" aria-label="Company or symbol" autocomplete="off" /><button aria-label="Close search"><svg><use href="#cross" /></svg></button></div>

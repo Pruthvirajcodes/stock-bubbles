@@ -14,7 +14,9 @@ const date = new Intl.DateTimeFormat('en-IN', {
 });
 let market: Market = snapshot;
 let period: Period = 'Day';
-let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let paused = reduced.matches;
+let settling = false;
 let selected = 0;
 let moves: number[] = [];
 
@@ -38,7 +40,7 @@ function graph(points: number[], large = false) {
 function readout(i?: number) {
 	const panel = $('#readout');
 	panel.hidden = i === undefined;
-	$('.date').hidden = i !== undefined;
+	$('.summary').hidden = i !== undefined;
 	if (i === undefined) return;
 	const stock = market.stocks[i];
 	panel.querySelector('span')!.textContent = stock.symbol + '  ·  ₹' + money.format(stock.price);
@@ -48,7 +50,7 @@ function readout(i?: number) {
 const buttons = market.stocks.map(({ symbol }, i) => {
 	const button = document.createElement('button');
 	button.className = 'ball';
-	button.innerHTML = '<img alt="" draggable="false"><b></b><strong></strong>';
+	button.innerHTML = '<span class="rim"></span><img alt="" draggable="false"><b></b><strong></strong>';
 	button.querySelector('img')!.src = logo(symbol);
 	button.querySelector('b')!.textContent = symbol;
 	button.onpointerenter = () => { if (!pointer) readout(i); };
@@ -60,6 +62,8 @@ const buttons = market.stocks.map(({ symbol }, i) => {
 	main.appendChild(button);
 	return button;
 });
+
+const rims = buttons.map(button => button.querySelector<HTMLElement>('.rim')!);
 
 const compact: Record<string, string> = {
 	TATASTEEL: 'Steel', TATACONSUM: 'Tata Con', ADANIENT: 'Adani Ent', ADANIPORTS: 'Ports',
@@ -100,9 +104,7 @@ function refresh() {
 	$('#price').textContent = money.format(market.index.price);
 	percent($('#move'), change(market.index, period));
 	const up = moves.filter(n => n > 0).length;
-	$('#up').textContent = up + ' up';
-	$('#down').textContent = moves.filter(n => n < 0).length + ' down';
-	$('.bar i').style.width = up / moves.length * 100 + '%';
+	$('.breadth').textContent = up + ' up, ' + moves.filter(n => n < 0).length + ' down';
 	$('time').textContent = date.format(market.asOf) + ' IST';
 	document.querySelectorAll('nav button').forEach(btn => btn.setAttribute('aria-pressed', String(btn.textContent === period)));
 	buttons.forEach((btn, i) => {
@@ -120,6 +122,11 @@ function refresh() {
 
 function draw() {
 	field.balls.forEach((ball, i) => {
+		// Only the rim stretches. Keep logos, text and sparklines sharp.
+		const { u, v } = ball;
+		if (!paused && Math.abs(u) + Math.abs(v) > .001) {
+			rims[i].style.transform = 'matrix(' + [1+u, v, v, 1-u, 0, 0].join(',') + ')';
+		} else if (rims[i].style.transform) rims[i].style.transform = '';
 		buttons[i].style.transform = 'translate3d(' + (ball.x - ball.target) + 'px,' + (ball.y - ball.target) + 'px,0) scale(' + ball.r / ball.target + ')';
 	});
 }
@@ -134,16 +141,25 @@ function wake() {
 function tick(now: number) {
 	frame = 0;
 	if (document.hidden || details.open || finder.open) return;
-	field.step(Math.min(.05, (now - last) / 1000), pointer, !paused);
+	const dt = Math.max(0, Math.min(.05, (now - last) / 1000));
+	field.step(dt, pointer, !paused || settling);
 	last = now;
+	if (settling && !field.balls.some(b => Math.hypot(b.vx, b.vy) > 3)) {
+		settling = false;
+		field.freeze();
+	}
 	draw();
-	if (!paused || pointer) frame = requestAnimationFrame(tick);
+	if (!paused || pointer || settling) frame = requestAnimationFrame(tick);
 }
 
 let pointer: { id: number; x: number; y: number; dx: number; dy: number; startX: number; startY: number; time: number; vx: number; vy: number } | undefined;
 let moved = false;
 function grab(e: PointerEvent, index: number) {
 	if (e.button !== 0 || pointer) return;
+	if (settling) {
+		settling = false;
+		field.freeze();
+	}
 	buttons[index].setPointerCapture(e.pointerId);
 	buttons[index].classList.add('held');
 	document.body.classList.add('dragging');
@@ -162,9 +178,10 @@ main.addEventListener('pointermove', e => {
 	const p = pointer;
 	if (!p || e.pointerId !== p.id) return;
 	moved ||= Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 5;
-	const dt = Math.max(8, e.timeStamp - p.time);
-	p.vx = .55 * p.vx + .45 * (e.clientX + p.dx - p.x) * 1000 / dt;
-	p.vy = .55 * p.vy + .45 * (e.clientY + p.dy - p.y) * 1000 / dt;
+	const dt = Math.max(1, e.timeStamp - p.time);
+	const blend = 1 - Math.exp(-dt / 32);
+	p.vx += ((e.clientX + p.dx - p.x) * 1000 / dt - p.vx) * blend;
+	p.vy += ((e.clientY + p.dy - p.y) * 1000 / dt - p.vy) * blend;
 	p.x = e.clientX + p.dx;
 	p.y = e.clientY + p.dy;
 	p.time = e.timeStamp;
@@ -172,9 +189,18 @@ main.addEventListener('pointermove', e => {
 
 function release(e: PointerEvent) {
 	if (!pointer || pointer.id !== e.pointerId || !field.held) return;
-	field.step(0, pointer);
-	if (!paused && moved && e.type === 'pointerup') {
-		const scale = Math.min(.65, 850 / Math.hypot(pointer.vx, pointer.vy)) * Math.exp((pointer.time - e.timeStamp) / 65);
+	// A quick flick can start and finish between two animation frames.
+	if (moved && pointer.time > last) {
+		field.step(Math.min(.024, (pointer.time - last) / 1000), pointer, !paused);
+		last = pointer.time;
+	}
+	field.held.vx = field.held.vy = 0;
+	// Reduced motion suppresses automatic drift. A deliberate flick can
+	// still coast briefly, without stretching the rim or starting the field.
+	settling = paused && reduced.matches && moved && e.type === 'pointerup';
+	if ((!paused || settling) && moved && e.type === 'pointerup') {
+		const cap = settling ? 460 : Math.min(1300, field.width * 2);
+		const scale = Math.min(.92, cap / Math.hypot(pointer.vx, pointer.vy)) * Math.exp((pointer.time - e.timeStamp) / 75);
 		field.held.vx = pointer.vx * scale;
 		field.held.vy = pointer.vy * scale;
 	}
@@ -184,6 +210,7 @@ function release(e: PointerEvent) {
 	$('.held').classList.remove('held');
 	if (paused) field.settle();
 	draw();
+	if (settling) wake();
 }
 main.addEventListener('pointerup', release);
 main.addEventListener('pointercancel', release);
@@ -263,10 +290,13 @@ function icon(selector: string, name: string, label: string) {
 	button.querySelector('use')!.setAttribute('href', '#' + name);
 }
 function motion() {
+	settling = false;
+	field.driftEnabled = !paused;
 	icon('#motion', paused ? 'play' : 'pause', paused ? 'Resume motion' : 'Pause motion');
 	if (!paused) wake();
-	else { field.settle(); draw(); }
+	else { field.freeze(); draw(); }
 }
+reduced.onchange = () => { paused = reduced.matches; motion(); };
 $('#motion').onclick = () => { paused = !paused; motion(); };
 $('#screen').hidden = !document.fullscreenEnabled;
 $('#screen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();

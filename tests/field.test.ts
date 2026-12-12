@@ -30,3 +30,51 @@ for (const [width, height] of [[370, 699], [1382, 767]]) {
 		}
 	});
 }
+
+test('sweeping a grabbed bubble gives the next bubble momentum before release', () => {
+	const field = new Field();
+	field.resize(800, 400, [1, 1]);
+	const [a, b] = field.balls;
+	Object.assign(a, { x: 120, y: 200, vx: 0, vy: 0 });
+	Object.assign(b, { x: 350, y: 200, vx: 0, vy: 0 });
+	field.held = a;
+	for (let i = 1; i <= 12; i++) field.step(1 / 60, { x: 120 + i * 10, y: 200 });
+	expect(b.vx).toBeGreaterThan(240);
+	expect(Math.abs(b.vy)).toBeLessThan(10);
+	expect(a.x).toBeGreaterThan(215);
+	expect(a.x).toBeLessThan(240);
+});
+
+test('a glancing wall hit bounces, preserving lateral momentum', () => {
+	const field = new Field();
+	field.resize(800, 400, [1]);
+	const ball = field.balls[0];
+	Object.assign(ball, { x: ball.r + 1, y: 200, vx: -400, vy: 120 });
+	field.step(1 / 60);
+	expect(ball.vx).toBeGreaterThan(260);
+	expect(ball.vy).toBeCloseTo(120, -1);
+});
+
+test('the same hand speed drives the same impact on standard and high-refresh displays', () => {
+	for (const hz of [30, 60, 120, 144]) {
+		const field = new Field();
+		field.resize(1200, 600, [1]);
+		const held = field.held = field.balls[0];
+		held.x = 200;
+		held.y = 250;
+		for (let i = 1; i <= hz; i++) field.step(1 / hz, { x: 200 + 720 * i / hz, y: 250 });
+		expect(Math.abs(held.vx - 720)).toBeLessThan(5);
+	}
+});
+
+test('with drift off, a flick coasts to rest and does not restart the field', () => {
+	const field = new Field();
+	field.resize(800, 400, [1]);
+	field.driftEnabled = false;
+	const b = field.balls[0];
+	b.x = 300;
+	b.vx = 400;
+	for (let i = 0; i < 60; i++) field.step(1 / 60);
+	expect(b.x).toBeGreaterThan(340);
+	expect(b.vx).toBeLessThan(2);
+});

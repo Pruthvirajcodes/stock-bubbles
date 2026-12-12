@@ -2,6 +2,7 @@ export type Ball = {
 	x: number; y: number;
 	vx: number; vy: number;
 	r: number; target: number;
+	u: number; v: number; du: number; dv: number;
 };
 type Point = { x: number; y: number };
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x));
@@ -26,6 +27,42 @@ export function radii(moves: number[], width: number, height: number) {
 	return weights.map(w => size(w, low));
 }
 
+// A damped spring couples the centre to the point under the finger. Limit
+// extension so even a fast sweep keeps the grabbed bubble under the pointer.
+function pull(b: Ball, x: number, y: number, dt: number) {
+	const frequency = 85;
+	b.vx += ((x - b.x) * frequency - 1.6 * b.vx) * frequency * dt;
+	b.vy += ((y - b.y) * frequency - 1.6 * b.vy) * frequency * dt;
+	const lagX = x - b.x - b.vx * dt, lagY = y - b.y - b.vy * dt;
+	const length = Math.hypot(lagX, lagY);
+	const limit = Math.min(32, b.r * .6);
+	const factor = length > limit ? limit / length : 1;
+	b.x = x - lagX * factor;
+	b.y = y - lagY * factor;
+}
+
+// u and v describe the same oval at 0° and 45°. Combining them lets two
+// impacts ring through the rim independently without rotating the label.
+function dent(b: Ball, nx: number, ny: number, speed: number) {
+	if (speed < 55) return;
+	const kick = Math.min(3.4, (speed - 45) * .007);
+	b.du -= kick * (nx * nx - ny * ny);
+	b.dv -= kick * (2 * nx * ny);
+}
+
+function wobble(b: Ball, dt: number, held: boolean) {
+	const frequency = clamp(32 - b.r * .1, 20, 30);
+	const stretch = held ? .09 / (350 ** 2 + b.vx ** 2 + b.vy ** 2) : 0;
+	const u = stretch * (b.vx ** 2 - b.vy ** 2);
+	const v = stretch * 2 * b.vx * b.vy;
+	b.du += ((u - b.u) * frequency - .65 * b.du) * frequency * dt;
+	b.dv += ((v - b.v) * frequency - .65 * b.dv) * frequency * dt;
+	b.u += b.du * dt;
+	b.v += b.dv * dt;
+	const amount = Math.hypot(b.u, b.v);
+	if (amount > .12) { b.u *= .12 / amount; b.v *= .12 / amount; }
+}
+
 export class Field {
 	balls: Ball[] = [];
 	width = 0;
@@ -33,6 +70,7 @@ export class Field {
 	held?: Ball;
 	private gap = 0;
 	private time = 0;
+	private lastTarget?: Point & { ball: Ball };
 
 	resize(width: number, height: number, moves: number[]) {
 		const sizes = radii(moves, width, height);
@@ -62,7 +100,7 @@ export class Field {
 		for (const i of sizes.map((_, i) => i).sort((a, b) => sizes[b] - sizes[a])) {
 			const r = sizes[i];
 			let best = -Infinity;
-			const b = { x: 0, y: 0, vx: 0, vy: 0, r, target: r };
+			const b = { x: 0, y: 0, vx: 0, vy: 0, r, target: r, u: 0, v: 0, du: 0, dv: 0 };
 			for (let k = 0; k < 120; k++) {
 				const x = r + random() * (this.width - 2 * r);
 				const y = r + random() * (this.height - 2 * r);
@@ -81,33 +119,64 @@ export class Field {
 		for (let i = 0; i < 160; i++) if (this.resolve() < .1) break;
 	}
 
-	step(dt: number, pointer?: Point, drift = true) {
+	// Slow currents maintain a little motion after a throw has dissipated.
+	// The direction comes from the last collision, never from a home position.
+	driftEnabled = true;
+
+	private drift(b: Ball, i: number, dt: number) {
+		const speed = Math.hypot(b.vx, b.vy);
+		const cruise = this.driftEnabled ? clamp(this.width * .035, 19, 37) * (1 + .23 * Math.sin(i * 17)) : 0;
+		const angle = speed < .001 ? i * 2.4 : Math.atan2(b.vy, b.vx);
+		const turn = .63 * Math.sin(i * 13 + this.time * .82) * dt * Math.min(1, cruise / (speed || 1));
+		const damping = this.driftEnabled ? (speed > cruise ? 1.52 : 2.4) : 6;
+		const next = cruise + (speed - cruise) * Math.exp(-dt * damping);
+		b.vx = Math.cos(angle + turn) * next;
+		b.vy = Math.sin(angle + turn) * next;
+		b.x += b.vx * dt;
+		b.y += b.vy * dt;
+	}
+
+	step(dt: number, pointer?: Point, moving = true) {
 		const held = this.held;
-		// Sweep a grabbed ball through its neighbours even on fast pointer moves.
-		const travel = pointer && held ? Math.hypot(pointer.x - held.x, pointer.y - held.y) : 0;
-		const steps = Math.min(32, Math.max(1, Math.ceil(travel / 12), Math.ceil(dt * 90)));
+		// Interpolate the hand from its previous sample. Starting each frame
+		// at the lagging bubble would inject extra speed on slower displays.
+		const from = this.lastTarget?.ball === held ? this.lastTarget : held;
+		const startX = from?.x ?? 0, startY = from?.y ?? 0;
+		let dx = 0, dy = 0;
+		if (held && pointer) {
+			const x = clamp(pointer.x, held.r, this.width - held.r);
+			const y = clamp(pointer.y, held.r, this.height - held.r);
+			dx = x - startX;
+			dy = y - startY;
+			this.lastTarget = { ball: held, x, y };
+		} else this.lastTarget = undefined;
+		// Short steps keep the smallest bubbles from passing through one another.
+		const steps = Math.min(100, Math.max(1, Math.ceil(Math.hypot(dx, dy) / 12), Math.ceil(dt * 180)));
 		const delta = dt / steps;
 		const resize = 1 - Math.exp(-delta * 11);
-		const drag = 1 - Math.exp(-delta * 2.6);
-		const speed = drift ? Math.min(13, this.width * .017) : 0;
-		for (let n = steps; n > 0; n--) {
+		for (let n = 1; n <= steps; n++) {
 			this.time += delta;
 			for (const [i, b] of this.balls.entries()) {
 				b.r += (b.target - b.r) * resize;
 				if (b === held && pointer) {
-					b.x += (pointer.x - b.x) / n;
-					b.y += (pointer.y - b.y) / n;
-				} else {
-					const angle = i * 2.4 + this.time * (i % 2 ? .34 : -.31) + Math.sin(this.time * .6 + i);
-					b.vx += (speed * Math.cos(angle) - b.vx) * drag;
-					b.vy += (speed * Math.sin(angle) - b.vy) * drag;
-					b.x += b.vx * delta;
-					b.y += b.vy * delta;
+					const x = startX + dx * n / steps, y = startY + dy * n / steps;
+					if (moving && delta) pull(b, x, y, delta);
+					else { b.x = x; b.y = y; }
+				} else if (moving) {
+					this.drift(b, i, delta);
 				}
 				this.bound(b);
+				if (moving) wobble(b, delta, b === held);
 			}
 			for (let pass = 0; pass < 5; pass++) if (this.resolve() < .1) break;
 		}
+	}
+
+	freeze() {
+		for (const b of this.balls) {
+			b.vx = b.vy = b.u = b.v = b.du = b.dv = 0;
+		}
+		this.settle();
 	}
 
 	private outside(b: Ball) {
@@ -117,8 +186,14 @@ export class Field {
 	private bound(b: Ball) {
 		const x = clamp(b.x, b.r, this.width - b.r);
 		const y = clamp(b.y, b.r, this.height - b.r);
-		if (x !== b.x) b.vx *= -.58;
-		if (y !== b.y) b.vy *= -.58;
+		if ((b.x - x) * b.vx > 0) {
+			dent(b, 1, 0, Math.abs(b.vx));
+			b.vx *= -.82;
+		}
+		if ((b.y - y) * b.vy > 0) {
+			dent(b, 0, 1, Math.abs(b.vy));
+			b.vy *= -.82;
+		}
 		b.x = x;
 		b.y = y;
 	}
@@ -162,8 +237,18 @@ export class Field {
 				const ny = distance ? dy / distance : 0;
 				const overlap = min - distance;
 				worst = Math.max(worst, overlap);
-				const share = a === this.held ? 0 : b === this.held ? 1 : b.r / (a.r + b.r);
-				const impulse = Math.max(0, (a.vx - b.vx) * nx + (a.vy - b.vy) * ny) * 1.6;
+				// Mass follows area. A held bubble is driven by the hand, with
+				// a speed limit on its push so a skipped frame can't launch the field.
+				const driven = a === this.held || b === this.held;
+				const share = a === this.held ? 0 : b === this.held ? 1 : b.r ** 2 / (a.r ** 2 + b.r ** 2);
+				let va = a.vx * nx + a.vy * ny, vb = b.vx * nx + b.vy * ny;
+				const cap = Math.min(700, this.width * 1.1);
+				if (a === this.held) va = clamp(va, -cap, cap);
+				if (b === this.held) vb = clamp(vb, -cap, cap);
+				const impact = Math.max(0, va - vb);
+				const impulse = impact * (driven ? 1.06 : 1.68);
+				dent(a, nx, ny, impact * (driven ? 1 : .5 + share));
+				dent(b, nx, ny, impact * (driven ? 1 : 1.5 - share));
 				a.x -= nx * overlap * share;
 				a.y -= ny * overlap * share;
 				b.x += nx * overlap * (1 - share);
