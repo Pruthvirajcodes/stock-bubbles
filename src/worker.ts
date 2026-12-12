@@ -46,8 +46,9 @@ export class StockTickerRoom {
 		}
 	}
 
-	webSocketClose(socket: WebSocket, code: number, reason: string) {
-		socket.close(code, reason);
+	webSocketClose(socket: WebSocket) {
+		// A disconnected peer may report 1005 or 1006. Neither is valid on the wire.
+		socket.close(1000);
 	}
 }
 export default {
