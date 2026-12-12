@@ -69,7 +69,7 @@ void main() {
 	float r = length(p);
 	vec2 radial = p / max(r,.0001);
 	// A local flat spot faces the collider, independent of the global wobble.
-	float hit = pow(max(0., dot(radial, state.yz)), 14.) * state.w;
+	float hit = pow(max(0., dot(radial, state.yz)), 9.) * state.w;
 	r += hit * .065 * smoothstep(.55,1.,r);
 	float aa = max(.001, fwidth(r) * .65);
 	float mask = 1.-smoothstep(1.-aa, 1.+aa, r);
@@ -84,7 +84,7 @@ void main() {
 	dye = mix(vec3(.47,.58,.71),dye, smoothstep(.06,.9,power));
 	vec3 accent = mix(dye, vec3(1.),.19);
 	float z = sqrt(max(0.,1.-r*r));
-	vec2 motion = deformation.zw / (600. + length(deformation.zw));
+	vec2 motion = deformation.zw / (260. + length(deformation.zw));
 	vec2 hand = offset / (length(offset)+radius) * nearHand;
 	vec2 key = normalize(vec2(-.55,-.84) + motion*.24 + hand*.58 + (lens.xy/viewport-.5)*.34);
 	float side = dot(radial,key);
@@ -95,7 +95,7 @@ void main() {
 	vec3 tint = mix(vec3(.065,.098,.164),vec3(.026,.04,.072),power);
 	float absorption = .15 + .075*power + .12*(1.-z) + .064*dot(p,key);
 	vec3 color = tint + dye * absorption;
-	vec2 refracted = lens.xy + local * radius * (.73 + .27*(1.-z)) + motion*4.;
+	vec2 refracted = lens.xy + local * radius * (.73 + .27*(1.-z)) + motion*8.5;
 	color += grid(refracted) * (.013+.032*r) * accent;
 	color += vec3(.075,.087,.105) * smoothstep(.18,.96,dot(p,key));
 
@@ -109,9 +109,9 @@ void main() {
 	color += vec3(.18,.22,.25) * glint;
 	float edge = pow(1.-z, 2.2);
 	float caustic = exp(-sq((r-.871)/.086)) * pow(back,4.);
-	color += dye * (.105*film + .16*edge + .29*caustic + .14*hit);
+	color += dye * (.105*film + .16*edge + .29*caustic + .22*hit);
 	color += accent * rim * (.135 + .24*lit + .19*power + .24*lift);
-	color += vec3(.93,.98,1.) * (.37*window + .23*rim*pow(lit,6.) + .11*hit);
+	color += vec3(.93,.98,1.) * (.37*window + .23*rim*pow(lit,6.) + .18*hit);
 	color += accent * exp(-sq((r-.942)/.021)) * (.27*pow(back,10.) + .13*lift);
 	color += grain(gl_FragCoord.xy) * .01;
 	gl_FragColor = vec4(color,mask);

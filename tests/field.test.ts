@@ -137,7 +137,7 @@ test('a slow squeeze rolls the neighbour out of the corner without jumping eithe
 	}
 });
 
-test('larger bubbles cruise slower, trail the same drag and shed more speed after a flick', () => {
+test('larger bubbles cruise slower, trail the same drag and carry momentum longer', () => {
 	const measure = (radius: number) => {
 		const field = pair(radius, 26);
 		const b = field.balls[0];
@@ -155,5 +155,34 @@ test('larger bubbles cruise slower, trail the same drag and shed more speed afte
 	const big = measure(95), small = measure(26);
 	expect(big.cruise).toBeLessThan(.65 * small.cruise);
 	expect(big.lag).toBeGreaterThan(small.lag * 2);
-	expect(big.speed).toBeLessThan(small.speed * .8);
+	expect(big.speed).toBeGreaterThan(small.speed * 1.1);
+});
+
+test('a flick keeps the speed earned during the pull, with a softer launch for heavy stocks', () => {
+	const launch = (radius: number) => {
+		const field = pair(radius, 26);
+		const held = field.held = field.balls[0];
+		for (let i = 1; i <= 12; i++) field.step(.01, { x: 230 + 11.81 * i, y: 230 });
+		const speed = held.vx;
+		field.fling(held, { vx: 1181, vy: 0 }, 0, false);
+		expect(held.vx).toBeGreaterThanOrEqual(speed);
+		const start = held.x, initial = held.vx;
+		field.held = undefined;
+		for (let i = 0; i < 45; i++) field.step(1 / 60);
+		expect(held.x - start).toBeGreaterThan(400);
+		return initial;
+	};
+	expect(launch(115)).toBeLessThan(launch(26) * .8);
+});
+
+test('a released bubble moves nearby water and stretches before making contact', () => {
+	const field = pair(95, 26);
+	const [mover, small] = field.balls;
+	field.driftEnabled = false;
+	mover.vx = 650;
+	Object.assign(small, { x: mover.x + 200, y: mover.y });
+	for (let i = 0; i < 5; i++) field.step(1 / 60);
+	expect(small.x - mover.x).toBeGreaterThan(small.r + mover.r + 20);
+	expect(small.vx).toBeGreaterThan(10);
+	expect(mover.u).toBeGreaterThan(.01);
 });

@@ -170,7 +170,9 @@ function grab(e: PointerEvent, index: number) {
 	document.body.classList.add('dragging');
 	readout(index);
 	const b = field.held = field.balls[index];
-	b.vx = b.vy = 0;
+	if (!paused) b.growth -= b.r * .85;
+	b.vx *= .35;
+	b.vy *= .35;
 	moved = false;
 	pointer = {
 		id: e.pointerId, x: b.x, y: b.y, dx: b.x - e.clientX, dy: b.y - e.clientY,
@@ -211,17 +213,7 @@ function release(e: PointerEvent) {
 	// still coast briefly, without stretching the rim or starting the field.
 	settling = paused && reduced.matches && moved && e.type === 'pointerup';
 	if ((!paused || settling) && moved && e.type === 'pointerup') {
-		const size = field.size(held);
-		const cap = settling ? 400 : Math.min(830, field.width * 1.6) / Math.sqrt(size);
-		// A blocked hand can be moving much faster than the glass. Blend
-		// in its recent samples only to the extent the bubble kept up.
-		const handSpeed = Math.hypot(pointer.vx, pointer.vy);
-		const speed = Math.hypot(held.vx, held.vy);
-		const scale = Math.min(.76 / Math.sqrt(size), cap / (handSpeed || 1))
-			* Math.exp((pointer.time - e.timeStamp) / 75);
-		const follow = Math.min(1, (speed + 60) / (handSpeed || 1));
-		held.vx = pointer.vx * scale * follow;
-		held.vy = pointer.vy * scale * follow;
+		field.fling(held, pointer, e.timeStamp - pointer.time, settling);
 	} else {
 		held.vx = held.vy = 0;
 	}

@@ -32,8 +32,8 @@ export function radii(moves: number[], width: number, height: number) {
 // trail the pointer instead of forcing it through the intervening space.
 function pull(b: Ball, x: number, y: number, dt: number, size: number, handSpeed: number) {
 	const frequency = 28 / size;
-	b.vx += ((x - b.x) * frequency - 1.88 * b.vx) * frequency * dt;
-	b.vy += ((y - b.y) * frequency - 1.88 * b.vy) * frequency * dt;
+	b.vx += ((x - b.x) * frequency - 1.52 * b.vx) * frequency * dt;
+	b.vy += ((y - b.y) * frequency - 1.52 * b.vy) * frequency * dt;
 	const limit = Math.max(Math.min(handSpeed * 1.08, 1250), 530 / Math.sqrt(size));
 	const speed = Math.hypot(b.vx, b.vy);
 	if (speed > limit) {
@@ -47,29 +47,29 @@ function pull(b: Ball, x: number, y: number, dt: number, size: number, handSpeed
 // u and v describe the same oval at 0° and 45°. Combining them lets two
 // impacts ring through the rim independently without rotating the label.
 function dent(b: Ball, nx: number, ny: number, speed: number) {
-	if (speed < 55) return;
+	if (speed <= 18) return;
 	if (speed / 450 > b.hit) {
 		b.hit = Math.min(1, speed / 450);
 		b.nx = nx;
 		b.ny = ny;
 	}
-	const kick = Math.min(3.4, (speed - 45) * .007);
+	const kick = Math.min(3.8, ((speed - 18) / 140) ** 1.25 * 1.1);
 	b.du -= kick * (nx * nx - ny * ny);
 	b.dv -= kick * (2 * nx * ny);
 }
 
-function wobble(b: Ball, dt: number, held: boolean) {
-	b.hit *= Math.exp(-dt * 10);
-	const frequency = clamp(32 - b.r * .1, 20, 30);
-	const stretch = held ? .09 / (350 ** 2 + b.vx ** 2 + b.vy ** 2) : 0;
+function wobble(b: Ball, dt: number, held: boolean, size: number) {
+	b.hit *= Math.exp(-dt * 5.2);
+	const frequency = clamp(31 - b.r * .15, 14, 28);
+	const stretch = (held ? .09 : .055 / Math.sqrt(size)) / (320 ** 2 + b.vx ** 2 + b.vy ** 2);
 	const u = stretch * (b.vx ** 2 - b.vy ** 2);
 	const v = stretch * 2 * b.vx * b.vy;
-	b.du += ((u - b.u) * frequency - .65 * b.du) * frequency * dt;
-	b.dv += ((v - b.v) * frequency - .65 * b.dv) * frequency * dt;
+	b.du += ((u - b.u) * frequency - .32 * b.du) * frequency * dt;
+	b.dv += ((v - b.v) * frequency - .32 * b.dv) * frequency * dt;
 	b.u += b.du * dt;
 	b.v += b.dv * dt;
 	const amount = Math.hypot(b.u, b.v);
-	if (amount > .12) { b.u *= .12 / amount; b.v *= .12 / amount; }
+	if (amount > .15) { b.u *= .15 / amount; b.v *= .15 / amount; }
 }
 
 export class Field {
@@ -79,13 +79,32 @@ export class Field {
 	held?: Ball;
 	private gap = 0;
 	private unit = 1;
+	private movers: Ball[] = [];
 	private time = 0;
 	private lastTarget?: Point & { ball: Ball };
 
 	// Relative to the available area per stock, so the same stock feels
 	// equally heavy on a phone and a desktop.
-	size(b: Ball) {
+	private size(b: Ball) {
 		return clamp(b.r / this.unit, .42, 1.4);
+	}
+
+	// Keep the velocity already built up in the spring. A blocked drag
+	// contributes little extra momentum, even when the pointer moves fast.
+	fling(b: Ball, hand: { vx: number; vy: number }, delay: number, reduced: boolean) {
+		const weight = this.size(b) ** .35;
+		const cap = reduced ? 400 : Math.min(1350, this.width * 2.1) / weight;
+		const speed = Math.hypot(b.vx, b.vy);
+		const handSpeed = Math.hypot(hand.vx, hand.vy);
+		const scale = Math.min(.95 / weight, cap / (handSpeed || 1)) * Math.exp(-Math.max(0, delay) / 95);
+		const follow = Math.min(1, (speed + 60) / (handSpeed || 1));
+		const vx = b.vx + (hand.vx * scale - b.vx) * follow;
+		const vy = b.vy + (hand.vy * scale - b.vy) * follow;
+		const blended = Math.hypot(vx, vy);
+		if (blended > speed) { b.vx = vx; b.vy = vy; }
+		const limit = Math.min(1, cap / (Math.max(speed, blended) || 1));
+		b.vx *= limit;
+		b.vy *= limit;
 	}
 
 	resize(width: number, height: number, moves: number[]) {
@@ -147,7 +166,7 @@ export class Field {
 	private drift(b: Ball, i: number, dt: number) {
 		const speed = Math.hypot(b.vx, b.vy);
 		const size = this.size(b);
-		const cruise = this.driftEnabled ? clamp(this.width * .015, 8, 16) / (.22 + size) : 0;
+		const cruise = this.driftEnabled ? clamp(this.width * .028, 15, 30) / (.38 + size) : 0;
 		const angle = speed < .001 ? i * 2.4 : Math.atan2(b.vy, b.vx);
 		// Curl of two travelling waves. Nearby bubbles turn together,
 		// and a moving bubble keeps its inertia through the current.
@@ -156,10 +175,16 @@ export class Field {
 		const c = (b.y - .6 * b.x) * k - this.time * .43;
 		const flowX = .7 * Math.cos(a) + Math.cos(c);
 		const flowY = -Math.cos(a) + .6 * Math.cos(c);
-		const turn = (Math.cos(angle)*flowY - Math.sin(angle)*flowX) *
-			dt * .55 / Math.sqrt(size) * Math.min(1, cruise / (speed || 1));
-		const damping = this.driftEnabled ? (speed > cruise ? 1.6 + size : 1.5) : 6;
-		const next = cruise + (speed - cruise) * Math.exp(-dt * damping);
+		const along = Math.cos(angle) * flowX + Math.sin(angle) * flowY;
+		const swell = Math.sin(this.time * (.45 + .1 * (i % 5)) + i * 1.7);
+		const localCruise = cruise * (1 + .38 * along + .16 * swell);
+		const turn = (Math.cos(angle) * flowY - Math.sin(angle) * flowX) *
+			dt * .95 / Math.sqrt(size) * Math.min(1, cruise / (speed || 1));
+		// Large bubbles take more effort to start but coast longer. Extra
+		// resistance at high speed keeps a hard throw under control.
+		const drag = .35 + .32 / size + .00045 * Math.max(0, speed - localCruise);
+		const damping = this.driftEnabled ? (speed > localCruise ? drag : 1.5) : 6;
+		const next = localCruise + (speed - localCruise) * Math.exp(-dt * damping);
 		b.vx = Math.cos(angle + turn) * next;
 		b.vy = Math.sin(angle + turn) * next;
 		b.x += b.vx * dt;
@@ -168,17 +193,17 @@ export class Field {
 
 	// A moving disc displaces fluid ahead and draws it back along the sides.
 	// Taper the dipole to zero outside the immediate neighbourhood.
-	private wake(b: Ball, held: Ball, dt: number) {
-		const x = b.x - held.x, y = b.y - held.y;
+	private wake(b: Ball, source: Ball, dt: number) {
+		const x = b.x - source.x, y = b.y - source.y;
 		const d2 = x*x + y*y;
-		const reach = 3 * held.r + b.r;
+		const reach = 3 * source.r + b.r;
 		if (d2 >= reach * reach || d2 < 1) return;
-		const dot = (x * held.vx + y * held.vy) / d2;
-		const fade = (reach - Math.sqrt(d2)) / (2 * held.r);
-		const strength = dt * Math.min(1, 800 / (Math.hypot(held.vx, held.vy) || 1))
-			* Math.min(1, 8 * held.r ** 2 / d2) * Math.min(1, fade ** 2);
-		b.vx += (2 * x * dot - held.vx) * strength;
-		b.vy += (2 * y * dot - held.vy) * strength;
+		const dot = (x * source.vx + y * source.vy) / d2;
+		const fade = (reach - Math.sqrt(d2)) / (2 * source.r);
+		const strength = dt * Math.min(2.2, source.r / b.r) * Math.min(1, 800 / (Math.hypot(source.vx, source.vy) || 1))
+			* Math.min(1, 8 * source.r ** 2 / d2) * Math.min(1, fade ** 2);
+		b.vx += (2 * x * dot - source.vx) * strength;
+		b.vy += (2 * y * dot - source.vy) * strength;
 	}
 
 	step(dt: number, pointer?: Point, moving = true) {
@@ -202,6 +227,13 @@ export class Field {
 
 		for (let n = 1; n <= steps; n++) {
 			this.time += delta;
+			// A fast bubble continues displacing its neighbours after release.
+			this.movers.length = 0;
+			if (moving) {
+				for (const b of this.balls) {
+					if (b === held || b.vx ** 2 + b.vy ** 2 > 95 ** 2) this.movers.push(b);
+				}
+			}
 			for (const [i, b] of this.balls.entries()) {
 				// Spring the radius as well as the rim. Expansion transfers
 				// momentum through the contact normal below.
@@ -211,11 +243,11 @@ export class Field {
 					const x = startX + dx * n / steps, y = startY + dy * n / steps;
 					if (delta) pull(b, x, y, delta, this.size(b), handSpeed);
 				} else if (moving) {
-					if (held) this.wake(b, held, delta);
+					for (const source of this.movers) if (source !== b) this.wake(b, source, delta);
 					this.drift(b, i, delta);
 				}
 				this.bound(b);
-				if (moving) wobble(b, delta, b === held);
+				if (moving) wobble(b, delta, b === held, this.size(b));
 			}
 			for (let pass = 0; pass < 5; pass++) if (this.resolve(pass === 0 ? delta : 0) < .1) break;
 		}
@@ -233,11 +265,11 @@ export class Field {
 		const y = clamp(b.y, b.r, this.height - b.r);
 		if ((b.x - x) * b.vx > 0) {
 			dent(b, Math.sign(b.vx), 0, Math.abs(b.vx));
-			b.vx *= -.7;
+			b.vx *= -.88;
 		}
 		if ((b.y - y) * b.vy > 0) {
 			dent(b, 0, Math.sign(b.vy), Math.abs(b.vy));
-			b.vy *= -.7;
+			b.vy *= -.88;
 		}
 		b.x = x;
 		b.y = y;
@@ -270,8 +302,15 @@ export class Field {
 		// A light touch only starts a slow roll. Sustained pressure clears the corner.
 		const slideSpeed = clamp(2.6 * this.unit, 95, 195) * (.3 + .7 * pressure) / Math.sqrt(this.size(ball));
 		const step = Math.min(1, dt * slideSpeed / length);
-		ball.x += (x - ball.x) * step;
-		ball.y += (y - ball.y) * step;
+		const moveX = (x - ball.x) * step, moveY = (y - ball.y) * step;
+		ball.x += moveX;
+		ball.y += moveY;
+		// Later constraint passes have zero elapsed time. Preserve the
+		// tangent velocity from the first pass until the contact clears.
+		if (dt > 0) {
+			ball.vx = vertical ? 0 : .75 * moveX / dt;
+			ball.vy = vertical ? .75 * moveY / dt : 0;
+		}
 		const dx = held.x - ball.x, dy = held.y - ball.y;
 		const d = Math.hypot(dx, dy) || 1;
 		const nx = dx / d, ny = dy / d;
@@ -280,7 +319,6 @@ export class Field {
 		const speed = Math.min(0, held.vx * nx + held.vy * ny);
 		held.vx -= nx * speed;
 		held.vy -= ny * speed;
-		ball.vx = ball.vy = 0;
 	}
 
 	// Only the first solver pass spends time on sliding. Static layout
@@ -313,7 +351,7 @@ export class Field {
 				if (b === held) vb = clamp(vb, -cap, cap);
 				const expansion = Math.min(150, Math.max(0, a.growth + b.growth));
 				const impact = Math.max(0, va - vb + expansion * .65);
-				const impulse = impact * (driven ? 1.02 : 1.46);
+				const impulse = impact * (driven ? 1.25 : 1.84);
 				if (held && driven) {
 					const free = held === a ? b : a;
 					const scale = min / (distance || 1);
